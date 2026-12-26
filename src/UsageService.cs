@@ -76,6 +76,27 @@ namespace AntigravityPet
             }
             return found ? lowest : 1.0;
         }
+
+        public QuotaBucket GetGeminiWeeklyBucket()
+        {
+            QuotaBucket fallback = null;
+            foreach (var g in Groups)
+            {
+                if (g.Name != null && g.Name.IndexOf("Gemini", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    foreach (var b in g.Buckets)
+                    {
+                        if (fallback == null) fallback = b;
+                        if (string.Equals(b.Window, "weekly", StringComparison.OrdinalIgnoreCase) ||
+                            (b.Id != null && b.Id.IndexOf("weekly", StringComparison.OrdinalIgnoreCase) >= 0))
+                        {
+                            return b;
+                        }
+                    }
+                }
+            }
+            return fallback;
+        }
     }
 
     public sealed class UsageService

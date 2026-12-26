@@ -14,6 +14,13 @@ namespace AntigravityPet
         Still = 2
     }
 
+    public enum MeterViewMode
+    {
+        UltraMinimal = 0, // Tiny circular Gemini Weekly ring ONLY, smallest possible footprint!
+        Compact = 1,      // Clean frosted card with Gemini 5h, Gemini Wk, Claude/GPT
+        Expanded = 2      // Full breakdown with local reset clock times & quick actions
+    }
+
     public sealed class PetSettings
     {
         public double WindowLeft { get; set; }
@@ -21,7 +28,7 @@ namespace AntigravityPet
         public bool HasSavedPosition { get; set; }
         public int RefreshIntervalSeconds { get; set; }
         public bool AlwaysOnTop { get; set; }
-        public bool Expanded { get; set; }
+        public MeterViewMode ViewMode { get; set; }
         public bool ShowMeter { get; set; }
         public MovementMode MoveMode { get; set; }
         public int PetScale { get; set; }
@@ -31,11 +38,11 @@ namespace AntigravityPet
         {
             RefreshIntervalSeconds = 60;
             AlwaysOnTop = true;
-            Expanded = false;
+            ViewMode = MeterViewMode.UltraMinimal;
             ShowMeter = true;
-            MoveMode = MovementMode.PerchAndPace;
+            MoveMode = MovementMode.Still;
             PetScale = 3;
-            Opacity = 0.96;
+            Opacity = 0.98;
         }
 
         private static string SettingsPath
@@ -68,11 +75,21 @@ namespace AntigravityPet
                 s.HasSavedPosition = GetBool(d, "hasSavedPosition", false);
                 s.RefreshIntervalSeconds = ClampInt(GetInt(d, "refreshIntervalSeconds", 60), 15, 600);
                 s.AlwaysOnTop = GetBool(d, "alwaysOnTop", true);
-                s.Expanded = GetBool(d, "expanded", false);
+
+                if (d.ContainsKey("viewMode"))
+                {
+                    s.ViewMode = (MeterViewMode)ClampInt(GetInt(d, "viewMode", 0), 0, 2);
+                }
+                else
+                {
+                    // Default newly upgraded installations to UltraMinimal so the user immediately sees the new ring mode
+                    s.ViewMode = MeterViewMode.UltraMinimal;
+                }
+
                 s.ShowMeter = GetBool(d, "showMeter", true);
-                s.MoveMode = (MovementMode)ClampInt(GetInt(d, "moveMode", 0), 0, 2);
+                s.MoveMode = (MovementMode)ClampInt(GetInt(d, "moveMode", 2), 0, 2);
                 s.PetScale = ClampInt(GetInt(d, "petScale", 3), 2, 4);
-                s.Opacity = Math.Max(0.45, Math.Min(1.0, GetDouble(d, "opacity", 0.96)));
+                s.Opacity = Math.Max(0.45, Math.Min(1.0, GetDouble(d, "opacity", 0.98)));
             }
             catch { }
             return s;
@@ -89,7 +106,7 @@ namespace AntigravityPet
                     { "hasSavedPosition", HasSavedPosition },
                     { "refreshIntervalSeconds", RefreshIntervalSeconds },
                     { "alwaysOnTop", AlwaysOnTop },
-                    { "expanded", Expanded },
+                    { "viewMode", (int)ViewMode },
                     { "showMeter", ShowMeter },
                     { "moveMode", (int)MoveMode },
                     { "petScale", PetScale },
@@ -125,14 +142,8 @@ namespace AntigravityPet
                 using (var key = Registry.CurrentUser.OpenSubKey(StartupRegPath, true))
                 {
                     if (key == null) return;
-                    if (enable)
-                    {
-                        key.SetValue(StartupAppName, "\"" + exePath + "\"");
-                    }
-                    else
-                    {
-                        key.DeleteValue(StartupAppName, false);
-                    }
+                    if (enable) key.SetValue(StartupAppName, "\"" + exePath + "\"");
+                    else key.DeleteValue(StartupAppName, false);
                 }
             }
             catch { }

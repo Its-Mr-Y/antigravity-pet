@@ -31,14 +31,25 @@ namespace AntigravityPet
         private System.Drawing.Icon _trayNativeIcon;
         private WinForms.ContextMenuStrip _contextMenu;
 
-        // UI Elements
+        // Root & Speech
         private StackPanel _rootStack;
         private Canvas _speechLayer;
         private Border _speechBubble;
         private TextBlock _speechText;
+
+        // Cat Stage + Ultra-Minimal Floating Ring Badge
         private Canvas _catStage;
         private Viewbox _catViewbox;
-        private VectorCatRig _catRig;
+        private AnimeCatView _catView;
+
+        private Grid _miniRingRoot;
+        private System.Windows.Shapes.Path _miniRingArcPath;
+        private Ellipse _miniRingFullCircle;
+        private TextBlock _miniRingPctText;
+        private TextBlock _miniRingSubText;
+        private Ellipse _miniRingStatusDot;
+
+        // Full Card (Compact / Expanded modes)
         private Border _meterCard;
         private Ellipse _statusDot;
         private TextBlock _statusLabel;
@@ -49,7 +60,7 @@ namespace AntigravityPet
         private StackPanel _expandedContainer;
         private TextBlock _expandedFooterText;
 
-        // Data & Interaction State
+        // State
         private UsageSnapshot _lastSnapshot;
         private AgentActivity _currentActivity = new AgentActivity();
         private bool _isRefreshing;
@@ -60,24 +71,23 @@ namespace AntigravityPet
         private double _dragStartLeft;
         private double _dragStartTop;
 
-        // Smooth 60fps Behavior State
+        // 60fps Behavior State
         private readonly Random _rng = new Random();
         private double _catStageX = 52;
         private double _catTargetX = 52;
         private bool _catFacingLeft;
         private bool _isPacingOnPerch;
-        private double _paceCooldownSec = 6.5;
+        private double _paceCooldownSec = 7.0;
         private double _roamVelocityX;
         private double _roamPauseSec = 5.0;
         private DateTime _petHappyUntilUtc = DateTime.MinValue;
         private DateTime _speechHideUtc = DateTime.MinValue;
         private double _speechTargetOpacity;
         private DateTime _lastInteractionUtc = DateTime.UtcNow;
-        private DateTime _nextBlinkUtc = DateTime.UtcNow.AddSeconds(3.5);
-        private DateTime _blinkEndUtc = DateTime.MinValue;
         private string _lastAgentEventKey = "";
 
         private const double CardWidth = 236.0;
+        private const double MiniRingSize = 48.0;
 
         private static readonly string[] PurrLines = new[]
         {
@@ -106,11 +116,10 @@ namespace AntigravityPet
             Title = "Antigravity CyberCat";
 
             BuildUi();
-            ApplyScale();
+            ApplyLayoutForMode();
             SetupTrayIcon();
             PositionWindow();
 
-            // Silky ~60fps animation & smooth glide loop
             _frameTimer = new DispatcherTimer(DispatcherPriority.Render)
             {
                 Interval = TimeSpan.FromMilliseconds(16)
@@ -118,12 +127,10 @@ namespace AntigravityPet
             _frameTimer.Tick += OnFrameTick;
             _frameTimer.Start();
 
-            // 1Hz clock for live countdowns & hook freshness
             _clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             _clockTimer.Tick += OnClockTick;
             _clockTimer.Start();
 
-            // Quota refresh loop (default 60s, 0 tokens!)
             _usageTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(_settings.RefreshIntervalSeconds) };
             _usageTimer.Tick += (s, e) => TriggerUsageRefresh(false);
             _usageTimer.Start();
@@ -132,7 +139,10 @@ namespace AntigravityPet
             {
                 HideFromAltTab();
                 TriggerUsageRefresh(false);
-                ShowSpeech("Ready to code!", 3.0);
+                if (_settings.ViewMode != MeterViewMode.UltraMinimal)
+                {
+                    ShowSpeech("Ready to code!", 2.8);
+                }
             };
 
             Closing += (s, e) => Cleanup();
@@ -143,11 +153,10 @@ namespace AntigravityPet
             _rootStack = new StackPanel
             {
                 Orientation = Orientation.Vertical,
-                Width = CardWidth + 24,
-                Margin = new Thickness(12, 6, 12, 14)
+                Margin = new Thickness(8, 6, 8, 8)
             };
 
-            // 1. Minimalist floating speech pill (smooth opacity fade!)
+            // 1. Floating speech pill (shown in Compact / Expanded; collapsed in Ultra-Minimal to keep footprint tiny!)
             _speechLayer = new Canvas
             {
                 Width = CardWidth,
@@ -159,7 +168,7 @@ namespace AntigravityPet
 
             _speechBubble = new Border
             {
-                Background = new SolidColorBrush(Color.FromArgb(232, 18, 22, 32)),
+                Background = new SolidColorBrush(Color.FromArgb(234, 16, 20, 30)),
                 BorderBrush = new SolidColorBrush(Color.FromArgb(56, 255, 255, 255)),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(12),
@@ -173,7 +182,6 @@ namespace AntigravityPet
                     Opacity = 0.45
                 }
             };
-
             _speechText = new TextBlock
             {
                 Text = "",
@@ -187,29 +195,27 @@ namespace AntigravityPet
             _speechLayer.Children.Add(_speechBubble);
             _rootStack.Children.Add(_speechLayer);
 
-            // 2. High-DPI Rigged Vector Cat Stage (paws overlap cleanly onto the card rim!)
+            // 2. Anime Cat Stage + Ultra-Minimal Circular Gemini Weekly Ring Overlay
             _catStage = new Canvas
             {
-                Width = CardWidth,
-                Height = 114,
                 Background = Brushes.Transparent,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 ClipToBounds = false
             };
             Panel.SetZIndex(_catStage, 10);
 
-            _catRig = new VectorCatRig();
+            _catView = new AnimeCatView();
             _catViewbox = new Viewbox
             {
-                Child = _catRig,
+                Child = _catView,
                 Stretch = Stretch.Uniform,
                 Cursor = Cursors.Hand,
                 Effect = new DropShadowEffect
                 {
                     Color = Color.FromRgb(0, 0, 0),
-                    BlurRadius = 10,
+                    BlurRadius = 12,
                     ShadowDepth = 3,
-                    Opacity = 0.42
+                    Opacity = 0.46
                 }
             };
             _catViewbox.MouseLeftButtonDown += OnDragStart;
@@ -217,11 +223,140 @@ namespace AntigravityPet
             _catViewbox.MouseLeftButtonUp += OnCatMouseUp;
             _catViewbox.MouseRightButtonUp += OnShowContextMenu;
             _catViewbox.MouseEnter += (s, e) => { _lastInteractionUtc = DateTime.UtcNow; };
-
             _catStage.Children.Add(_catViewbox);
+
+            // Ultra-Minimal Circular Gemini Weekly Ring (tiny 48x48 frosted disc!)
+            _miniRingRoot = BuildMiniCircularRing();
+            _catStage.Children.Add(_miniRingRoot);
+
             _rootStack.Children.Add(_catStage);
 
-            // 3. Sleek Frosted-Glass Minimal Usage Pill
+            // 3. Sleek Frosted-Glass Full Usage Card (Compact / Expanded modes)
+            _meterCard = BuildFullMeterCard();
+            _rootStack.Children.Add(_meterCard);
+
+            Content = _rootStack;
+        }
+
+        private Grid BuildMiniCircularRing()
+        {
+            var grid = new Grid
+            {
+                Width = MiniRingSize,
+                Height = MiniRingSize,
+                Cursor = Cursors.Hand
+            };
+            Panel.SetZIndex(grid, 20);
+
+            // Frosted dark glass circle base
+            var bg = new Ellipse
+            {
+                Width = MiniRingSize,
+                Height = MiniRingSize,
+                Fill = new RadialGradientBrush(
+                    Color.FromArgb(238, 22, 27, 40),
+                    Color.FromArgb(242, 11, 14, 22)),
+                Stroke = new SolidColorBrush(Color.FromArgb(62, 255, 255, 255)),
+                StrokeThickness = 1.0,
+                Effect = new DropShadowEffect
+                {
+                    Color = Color.FromRgb(0, 0, 0),
+                    BlurRadius = 12,
+                    ShadowDepth = 3,
+                    Opacity = 0.6
+                }
+            };
+            grid.Children.Add(bg);
+
+            // Recessed circular track
+            var track = new Ellipse
+            {
+                Width = MiniRingSize - 10,
+                Height = MiniRingSize - 10,
+                Stroke = new SolidColorBrush(Color.FromArgb(42, 255, 255, 255)),
+                StrokeThickness = 3.5,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            grid.Children.Add(track);
+
+            // Full-100% fallback circle (used when >= 99.5% so ArcSegment never degenerates!)
+            _miniRingFullCircle = new Ellipse
+            {
+                Width = MiniRingSize - 10,
+                Height = MiniRingSize - 10,
+                Stroke = MakeRingStrokeBrush(1.0),
+                StrokeThickness = 3.6,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Visibility = Visibility.Collapsed
+            };
+            grid.Children.Add(_miniRingFullCircle);
+
+            // Smooth clockwise SVG/WPF progress arc
+            _miniRingArcPath = new System.Windows.Shapes.Path
+            {
+                Stroke = MakeRingStrokeBrush(1.0),
+                StrokeThickness = 3.6,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                Width = MiniRingSize,
+                Height = MiniRingSize
+            };
+            grid.Children.Add(_miniRingArcPath);
+
+            // Centered bold % + tiny WK label
+            var centerText = new StackPanel
+            {
+                Orientation = Orientation.Vertical,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            _miniRingPctText = new TextBlock
+            {
+                Text = "--",
+                Foreground = new SolidColorBrush(Color.FromRgb(236, 246, 255)),
+                FontFamily = new FontFamily("Segoe UI Semibold"),
+                FontSize = 11.5,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 0, 0, -2)
+            };
+            _miniRingSubText = new TextBlock
+            {
+                Text = "WK",
+                Foreground = new SolidColorBrush(Color.FromRgb(126, 144, 170)),
+                FontFamily = new FontFamily("Segoe UI Semibold"),
+                FontSize = 7.2,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            centerText.Children.Add(_miniRingPctText);
+            centerText.Children.Add(_miniRingSubText);
+            grid.Children.Add(centerText);
+
+            // Tiny live agent dot on top-right rim of the circular gauge
+            _miniRingStatusDot = new Ellipse
+            {
+                Width = 7.5,
+                Height = 7.5,
+                Fill = new SolidColorBrush(Color.FromRgb(56, 236, 255)),
+                Stroke = new SolidColorBrush(Color.FromRgb(14, 18, 28)),
+                StrokeThickness = 1.4,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 1, 1, 0)
+            };
+            grid.Children.Add(_miniRingStatusDot);
+
+            grid.MouseLeftButtonDown += OnDragStart;
+            grid.MouseMove += OnDragMove;
+            grid.MouseLeftButtonUp += OnMiniRingMouseUp;
+            grid.MouseRightButtonUp += OnShowContextMenu;
+
+            return grid;
+        }
+
+        private Border BuildFullMeterCard()
+        {
             var cardBg = new LinearGradientBrush(
                 Color.FromArgb(236, 20, 25, 36),
                 Color.FromArgb(232, 12, 15, 22),
@@ -235,7 +370,7 @@ namespace AntigravityPet
                 new Point(0, 1)
             );
 
-            _meterCard = new Border
+            var card = new Border
             {
                 Width = CardWidth,
                 Background = cardBg,
@@ -251,12 +386,12 @@ namespace AntigravityPet
                     Opacity = 0.55
                 }
             };
-            _meterCard.MouseLeftButtonDown += OnDragStart;
-            _meterCard.MouseMove += OnDragMove;
-            _meterCard.MouseLeftButtonUp += OnCardMouseUp;
-            _meterCard.MouseRightButtonUp += OnShowContextMenu;
-            _meterCard.MouseEnter += (s, e) => { _actionIconsStrip.Opacity = 1.0; };
-            _meterCard.MouseLeave += (s, e) => { _actionIconsStrip.Opacity = _settings.Expanded ? 0.85 : 0.42; };
+            card.MouseLeftButtonDown += OnDragStart;
+            card.MouseMove += OnDragMove;
+            card.MouseLeftButtonUp += OnCardMouseUp;
+            card.MouseRightButtonUp += OnShowContextMenu;
+            card.MouseEnter += (s, e) => { _actionIconsStrip.Opacity = 1.0; };
+            card.MouseLeave += (s, e) => { _actionIconsStrip.Opacity = (_settings.ViewMode == MeterViewMode.Expanded) ? 0.85 : 0.45; };
 
             var contentPad = new StackPanel
             {
@@ -264,7 +399,6 @@ namespace AntigravityPet
                 Margin = new Thickness(14, 12, 14, 11)
             };
 
-            // Subtle header row
             var headerGrid = new Grid { Margin = new Thickness(0, 0, 0, 9) };
             headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -300,13 +434,22 @@ namespace AntigravityPet
             Grid.SetColumn(_statusLabel, 1);
             headerGrid.Children.Add(_statusLabel);
 
-            // Crisp vector icon buttons (no clunky symbol fonts!)
             _actionIconsStrip = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
                 VerticalAlignment = VerticalAlignment.Center,
-                Opacity = _settings.Expanded ? 0.85 : 0.42
+                Opacity = 0.45
             };
+
+            // One-click switch straight to Ultra-Minimal Ring Mode!
+            var ringIcon = new Ellipse
+            {
+                Width = 10,
+                Height = 10,
+                Stroke = new SolidColorBrush(Color.FromRgb(106, 234, 245)),
+                StrokeThickness = 1.6
+            };
+            _actionIconsStrip.Children.Add(MakeVectorButton(ringIcon, "Ultra-Minimal circular ring mode", () => SetViewMode(MeterViewMode.UltraMinimal)));
 
             _refreshSpin = new RotateTransform(0, 6, 6);
             var refreshIcon = new System.Windows.Shapes.Path
@@ -325,7 +468,7 @@ namespace AntigravityPet
 
             _expandChevronPath = new System.Windows.Shapes.Path
             {
-                Data = Geometry.Parse(_settings.Expanded ? "M 2.5,7.5 L 6,4 L 9.5,7.5" : "M 2.5,4.5 L 6,8 L 9.5,4.5"),
+                Data = Geometry.Parse("M 2.5,4.5 L 6,8 L 9.5,4.5"),
                 Stroke = new SolidColorBrush(Color.FromRgb(186, 200, 220)),
                 StrokeThickness = 1.5,
                 StrokeStartLineCap = PenLineCap.Round,
@@ -334,17 +477,12 @@ namespace AntigravityPet
                 Width = 12,
                 Height = 12
             };
-            _actionIconsStrip.Children.Add(MakeVectorButton(_expandChevronPath, "Toggle details", ToggleExpanded));
+            _actionIconsStrip.Children.Add(MakeVectorButton(_expandChevronPath, "Toggle detailed breakdown", ToggleCompactExpanded));
 
             var dotsCanvas = new Canvas { Width = 12, Height = 12 };
             for (int i = 0; i < 3; i++)
             {
-                var dot = new Ellipse
-                {
-                    Width = 2.3,
-                    Height = 2.3,
-                    Fill = new SolidColorBrush(Color.FromRgb(186, 200, 220))
-                };
+                var dot = new Ellipse { Width = 2.3, Height = 2.3, Fill = new SolidColorBrush(Color.FromRgb(186, 200, 220)) };
                 Canvas.SetLeft(dot, 1.2 + i * 3.7);
                 Canvas.SetTop(dot, 4.9);
                 dotsCanvas.Children.Add(dot);
@@ -355,23 +493,20 @@ namespace AntigravityPet
             headerGrid.Children.Add(_actionIconsStrip);
             contentPad.Children.Add(headerGrid);
 
-            // Quota rows
             _rowsContainer = new StackPanel { Orientation = Orientation.Vertical };
             _rowsContainer.Children.Add(new TextBlock
             {
                 Text = "Syncing quota...",
                 Foreground = new SolidColorBrush(Color.FromRgb(138, 152, 174)),
                 FontFamily = new FontFamily("Segoe UI"),
-                FontSize = 11,
-                Margin = new Thickness(0, 2, 0, 2)
+                FontSize = 11
             });
             contentPad.Children.Add(_rowsContainer);
 
-            // Expanded drawer (hidden in crisp compact mode!)
             _expandedContainer = new StackPanel
             {
                 Orientation = Orientation.Vertical,
-                Visibility = _settings.Expanded ? Visibility.Visible : Visibility.Collapsed,
+                Visibility = Visibility.Collapsed,
                 Margin = new Thickness(0, 6, 0, 0)
             };
             contentPad.Children.Add(_expandedContainer);
@@ -383,22 +518,19 @@ namespace AntigravityPet
                 FontFamily = new FontFamily("Segoe UI"),
                 FontSize = 9.5,
                 Margin = new Thickness(0, 7, 0, 0),
-                Visibility = _settings.Expanded ? Visibility.Visible : Visibility.Collapsed
+                Visibility = Visibility.Collapsed
             };
             contentPad.Children.Add(_expandedFooterText);
 
-            _meterCard.Child = contentPad;
-            _meterCard.Visibility = _settings.ShowMeter ? Visibility.Visible : Visibility.Collapsed;
-            _rootStack.Children.Add(_meterCard);
-
-            Content = _rootStack;
+            card.Child = contentPad;
+            return card;
         }
 
         private Border MakeVectorButton(UIElement icon, string tooltip, Action onClick)
         {
             var hit = new Border
             {
-                Width = 22,
+                Width = 21,
                 Height = 20,
                 CornerRadius = new CornerRadius(6),
                 Background = Brushes.Transparent,
@@ -426,7 +558,7 @@ namespace AntigravityPet
                 BorderBrush = new SolidColorBrush(Color.FromArgb(34, 255, 255, 255)),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(8, 3.5, 8, 4),
+                Padding = new Thickness(7.5, 3.5, 7.5, 4),
                 Margin = new Thickness(0, 0, 5, 0),
                 Cursor = Cursors.Hand
             };
@@ -456,33 +588,77 @@ namespace AntigravityPet
             return b;
         }
 
-        private double ScaleFactor()
+        private double CatPixelSize()
         {
-            if (_settings.PetScale <= 2) return 0.68; // Compact (~109x95)
-            if (_settings.PetScale >= 4) return 1.02; // Large (~163x143)
-            return 0.84;                              // Medium default (~134x118)
+            if (_settings.PetScale <= 2) return 96.0;  // Tiny / Ultra-compact
+            if (_settings.PetScale >= 4) return 156.0; // Large
+            return 124.0;                              // Medium default
         }
 
-        private void ApplyScale()
+        private void ApplyLayoutForMode()
         {
-            double sf = ScaleFactor();
-            double w = VectorCatRig.DesignWidth * sf;
-            double h = VectorCatRig.DesignHeight * sf;
-            _catViewbox.Width = w;
-            _catViewbox.Height = h;
-            _catStage.Height = h;
-            // Overlap kitty's cute bottom paws right onto the frosted glass top rim!
-            _catStage.Margin = new Thickness(0, 0, 0, -Math.Round(15.5 * sf));
+            double catSz = CatPixelSize();
+            _catViewbox.Width = catSz;
+            _catViewbox.Height = catSz;
 
-            _catStageX = Math.Max(0, Math.Min(CardWidth - w, (CardWidth - w) / 2.0));
-            _catTargetX = _catStageX;
-            Canvas.SetLeft(_catViewbox, _catStageX);
-            Canvas.SetTop(_catViewbox, 0);
-            CenterSpeechBubble();
+            bool ultra = (_settings.ViewMode == MeterViewMode.UltraMinimal);
+            bool expanded = (_settings.ViewMode == MeterViewMode.Expanded);
+
+            if (ultra)
+            {
+                // Tightest possible footprint! Just the anime cat + tiny circular ring tucked cleanly beside its base!
+                _rootStack.Width = Double.NaN;
+                _rootStack.Margin = new Thickness(6, 4, 6, 6);
+                _speechLayer.Visibility = Visibility.Collapsed;
+                _meterCard.Visibility = Visibility.Collapsed;
+
+                double stageW = _settings.ShowMeter ? (catSz + MiniRingSize - 18.0) : catSz;
+                _catStage.Width = stageW;
+                _catStage.Height = catSz + 2.0;
+                _catStage.Margin = new Thickness(0);
+
+                _catStageX = 0;
+                _catTargetX = 0;
+                Canvas.SetLeft(_catViewbox, 0);
+                Canvas.SetTop(_catViewbox, 0);
+
+                _miniRingRoot.Visibility = _settings.ShowMeter ? Visibility.Visible : Visibility.Collapsed;
+                Canvas.SetLeft(_miniRingRoot, catSz - 18.0);
+                Canvas.SetTop(_miniRingRoot, catSz - MiniRingSize - 2.0);
+            }
+            else
+            {
+                _rootStack.Width = CardWidth + 24;
+                _rootStack.Margin = new Thickness(12, 6, 12, 14);
+                _speechLayer.Visibility = Visibility.Visible;
+                _miniRingRoot.Visibility = Visibility.Collapsed;
+                _meterCard.Visibility = _settings.ShowMeter ? Visibility.Visible : Visibility.Collapsed;
+
+                _catStage.Width = CardWidth;
+                _catStage.Height = catSz;
+                // Rest kitty's paws cleanly onto the frosted glass top rim!
+                _catStage.Margin = new Thickness(0, 0, 0, -Math.Round(catSz * 0.085));
+
+                _catStageX = Math.Max(0, (CardWidth - catSz) / 2.0);
+                _catTargetX = _catStageX;
+                Canvas.SetLeft(_catViewbox, _catStageX);
+                Canvas.SetTop(_catViewbox, 0);
+
+                _expandChevronPath.Data = Geometry.Parse(expanded ? "M 2.5,7.5 L 6,4 L 9.5,7.5" : "M 2.5,4.5 L 6,8 L 9.5,4.5");
+                _expandedContainer.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+                _expandedFooterText.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+                _actionIconsStrip.Opacity = expanded ? 0.85 : 0.45;
+                CenterSpeechBubble();
+            }
+
+            RenderUsageUi();
+            RebuildContextMenuChecks();
         }
 
         private void CenterSpeechBubble()
         {
+            if (_speechLayer.Visibility != Visibility.Visible) return;
+            _speechBubble.InvalidateMeasure();
             _speechBubble.Measure(new Size(CardWidth, 40));
             double bw = _speechBubble.DesiredSize.Width;
             double catCenter = _catStageX + (_catViewbox.Width / 2.0);
@@ -500,15 +676,17 @@ namespace AntigravityPet
                 double y = _settings.WindowTop;
                 double minX = SystemParameters.VirtualScreenLeft;
                 double minY = SystemParameters.VirtualScreenTop;
-                double maxX = minX + SystemParameters.VirtualScreenWidth - 120;
-                double maxY = minY + SystemParameters.VirtualScreenHeight - 120;
+                double maxX = minX + SystemParameters.VirtualScreenWidth - 100;
+                double maxY = minY + SystemParameters.VirtualScreenHeight - 100;
                 Left = Math.Max(minX, Math.Min(maxX, x));
                 Top = Math.Max(minY, Math.Min(maxY, y));
             }
             else
             {
-                Left = workArea.Right - (CardWidth + 40);
-                Top = workArea.Bottom - 292;
+                double wEst = (_settings.ViewMode == MeterViewMode.UltraMinimal) ? 175 : (CardWidth + 40);
+                double hEst = (_settings.ViewMode == MeterViewMode.UltraMinimal) ? 150 : 292;
+                Left = workArea.Right - wEst;
+                Top = workArea.Bottom - hEst;
             }
         }
 
@@ -517,7 +695,22 @@ namespace AntigravityPet
             _settings.HasSavedPosition = false;
             PositionWindow();
             SavePosition();
-            ShowSpeech("Back on my perch!", 2.4);
+            ShowSpeech("Back on my perch!", 2.2);
+        }
+
+        public void SetViewMode(MeterViewMode mode)
+        {
+            if (_settings.ViewMode == mode) return;
+            _settings.ViewMode = mode;
+            _settings.Save();
+            _isPacingOnPerch = false;
+            ApplyLayoutForMode();
+        }
+
+        public void ToggleCompactExpanded()
+        {
+            if (_settings.ViewMode == MeterViewMode.Expanded) SetViewMode(MeterViewMode.Compact);
+            else SetViewMode(MeterViewMode.Expanded);
         }
 
         // --- Dragging & Petting ---
@@ -559,6 +752,18 @@ namespace AntigravityPet
             else PetTheCat();
         }
 
+        private void OnMiniRingMouseUp(object sender, MouseButtonEventArgs e)
+        {
+            if (!_isDragging) return;
+            _isDragging = false;
+            ((UIElement)sender).ReleaseMouseCapture();
+            e.Handled = true;
+
+            if (_movedDuringDrag) SavePosition();
+            else if (e.ClickCount >= 2) SetViewMode(MeterViewMode.Compact);
+            else TriggerUsageRefresh(true);
+        }
+
         private void OnCardMouseUp(object sender, MouseButtonEventArgs e)
         {
             if (!_isDragging) return;
@@ -567,7 +772,7 @@ namespace AntigravityPet
             e.Handled = true;
 
             if (_movedDuringDrag) SavePosition();
-            else if (e.ClickCount >= 2) ToggleExpanded();
+            else if (e.ClickCount >= 2) ToggleCompactExpanded();
         }
 
         private void SavePosition()
@@ -584,14 +789,14 @@ namespace AntigravityPet
             _petHappyUntilUtc = DateTime.UtcNow.AddSeconds(3.0);
             _isPacingOnPerch = false;
             _roamVelocityX = 0;
-            _catRig.TriggerPetBounce();
-            ShowSpeech(PurrLines[_rng.Next(PurrLines.Length)], 3.0);
+            _catView.TriggerPetBounce();
+            ShowSpeech(PurrLines[_rng.Next(PurrLines.Length)], 2.8);
             SyncCatState();
         }
 
         public void ShowSpeech(string text, double seconds)
         {
-            if (string.IsNullOrWhiteSpace(text))
+            if (_settings.ViewMode == MeterViewMode.UltraMinimal || string.IsNullOrWhiteSpace(text))
             {
                 _speechTargetOpacity = 0.0;
                 return;
@@ -602,24 +807,7 @@ namespace AntigravityPet
             _speechHideUtc = DateTime.UtcNow.AddSeconds(seconds);
         }
 
-        public void ToggleExpanded()
-        {
-            _settings.Expanded = !_settings.Expanded;
-            _settings.Save();
-            ApplyExpandedChrome();
-            RenderUsageUi();
-            RebuildContextMenuChecks();
-        }
-
-        private void ApplyExpandedChrome()
-        {
-            _expandChevronPath.Data = Geometry.Parse(_settings.Expanded ? "M 2.5,7.5 L 6,4 L 9.5,7.5" : "M 2.5,4.5 L 6,8 L 9.5,4.5");
-            _expandedContainer.Visibility = _settings.Expanded ? Visibility.Visible : Visibility.Collapsed;
-            _expandedFooterText.Visibility = _settings.Expanded ? Visibility.Visible : Visibility.Collapsed;
-            _actionIconsStrip.Opacity = _settings.Expanded ? 0.85 : 0.42;
-        }
-
-        // --- Live Agent Hook Reactions ---
+        // --- Live Agent Hooks ---
         private void OnAgentActivityChanged(AgentActivity act)
         {
             Dispatcher.BeginInvoke(new Action(() =>
@@ -634,17 +822,17 @@ namespace AntigravityPet
                     if (act.State == "thinking" || act.State == "tool_use")
                     {
                         string suffix = string.IsNullOrEmpty(act.Model) ? "" : " · " + act.Model;
-                        ShowSpeech(act.Detail + suffix, 4.0);
+                        ShowSpeech(act.Detail + suffix, 3.8);
                     }
                     else if (act.State == "waiting")
                     {
-                        ShowSpeech("Needs your input!", 8.0);
+                        ShowSpeech("Needs your input!", 7.0);
                     }
                     else if (act.State == "done")
                     {
                         _petHappyUntilUtc = DateTime.UtcNow.AddSeconds(4.2);
-                        _catRig.TriggerPetBounce();
-                        ShowSpeech("All done!", 4.5);
+                        _catView.TriggerPetBounce();
+                        ShowSpeech("All done!", 4.0);
                         TriggerUsageRefresh(false);
                     }
                     else if (act.State == "error")
@@ -657,12 +845,12 @@ namespace AntigravityPet
             }));
         }
 
-        // --- Usage Refresh (0 tokens) ---
+        // --- Quota Polling (0 tokens) ---
         public void TriggerUsageRefresh(bool manual)
         {
             if (_isRefreshing) return;
             _isRefreshing = true;
-            if (manual) ShowSpeech("Checking quota...", 2.0);
+            if (manual) ShowSpeech("Syncing quota...", 1.8);
             UpdateExpandedFooter();
 
             _usageService.RefreshAsync(snap =>
@@ -673,7 +861,7 @@ namespace AntigravityPet
                     if (snap != null && snap.Success)
                     {
                         _lastSnapshot = snap;
-                        if (manual) ShowSpeech("Quota updated", 2.0);
+                        if (manual) ShowSpeech("Quota synced", 1.8);
                     }
                     else if (_lastSnapshot == null && snap != null)
                     {
@@ -685,65 +873,46 @@ namespace AntigravityPet
             });
         }
 
-        // --- 60fps Animation Frame Loop ---
+        // --- 60fps Frame Loop ---
         private void OnFrameTick(object sender, EventArgs e)
         {
             double dt = _frameClock.Elapsed.TotalSeconds;
             _frameClock.Restart();
             if (dt > 0.08) dt = 0.08;
 
-            // Smooth speech bubble opacity fade
-            if (DateTime.UtcNow > _speechHideUtc) _speechTargetOpacity = 0.0;
-            double diffOp = _speechTargetOpacity - _speechBubble.Opacity;
-            if (Math.Abs(diffOp) > 0.01)
+            if (_speechLayer.Visibility == Visibility.Visible)
             {
-                _speechBubble.Opacity += diffOp * Math.Min(1.0, dt * 10.0);
-            }
-            else
-            {
-                _speechBubble.Opacity = _speechTargetOpacity;
+                if (DateTime.UtcNow > _speechHideUtc) _speechTargetOpacity = 0.0;
+                double diffOp = _speechTargetOpacity - _speechBubble.Opacity;
+                if (Math.Abs(diffOp) > 0.01) _speechBubble.Opacity += diffOp * Math.Min(1.0, dt * 10.0);
+                else _speechBubble.Opacity = _speechTargetOpacity;
             }
 
-            // Smooth spin on refresh icon while syncing
-            if (_isRefreshing)
-            {
-                _refreshSpin.Angle = (_refreshSpin.Angle + 300.0 * dt) % 360.0;
-            }
-            else if (Math.Abs(_refreshSpin.Angle) > 0.5)
-            {
-                _refreshSpin.Angle = 0;
-            }
+            if (_isRefreshing) _refreshSpin.Angle = (_refreshSpin.Angle + 300.0 * dt) % 360.0;
+            else if (Math.Abs(_refreshSpin.Angle) > 0.5) _refreshSpin.Angle = 0;
 
-            // Subtle cursor eye-tracking!
             if (!_isTucked && !_isDragging && !IsSleeping())
             {
                 try
                 {
                     var cur = WinForms.Cursor.Position;
-                    var source = PresentationSource.FromVisual(this);
-                    double dpiX = (source != null && source.CompositionTarget != null) ? source.CompositionTarget.TransformToDevice.M11 : 1.0;
-                    double dpiY = (source != null && source.CompositionTarget != null) ? source.CompositionTarget.TransformToDevice.M22 : 1.0;
+                    var src = PresentationSource.FromVisual(this);
+                    double dpiX = (src != null && src.CompositionTarget != null) ? src.CompositionTarget.TransformToDevice.M11 : 1.0;
                     double cx = (Left + _catStageX + _catViewbox.Width * 0.5) * dpiX;
-                    double cy = (Top + 65) * dpiY;
-                    double dx = (cur.X - cx) / 320.0;
-                    double dy = (cur.Y - cy) / 260.0;
-                    _catRig.SetLookTarget(dx, dy);
+                    _catView.SetLookHint((cur.X - cx) / 420.0);
                 }
                 catch { }
             }
             else
             {
-                _catRig.SetLookTarget(0, 0);
+                _catView.SetLookHint(0);
             }
 
             bool isMoving = false;
-            if (!_isDragging && !_isTucked)
-            {
-                isMoving = StepMovement(dt);
-            }
+            if (!_isDragging && !_isTucked) isMoving = StepMovement(dt);
 
             SyncCatState();
-            _catRig.Step(dt, isMoving);
+            _catView.Step(dt, isMoving);
         }
 
         private void OnClockTick(object sender, EventArgs e)
@@ -751,7 +920,7 @@ namespace AntigravityPet
             _agentWatcher.PollFile();
             _currentActivity = _agentWatcher.GetEffectiveActivity();
 
-            if (_lastSnapshot != null && (_settings.Expanded || DateTime.UtcNow.Second % 15 == 0))
+            if (_lastSnapshot != null && (_settings.ViewMode == MeterViewMode.Expanded || DateTime.UtcNow.Second % 15 == 0))
             {
                 RenderUsageUi();
             }
@@ -774,46 +943,26 @@ namespace AntigravityPet
             return _lastSnapshot != null && _lastSnapshot.Success && _lastSnapshot.LowestGeminiRemaining() < 0.15;
         }
 
-        private LedTheme GetCurrentLedTheme()
-        {
-            string st = _currentActivity.State;
-            if (st == "error") return LedTheme.Rose;
-            if (st == "waiting") return LedTheme.Gold;
-            if (st == "thinking" || st == "tool_use") return LedTheme.Electric;
-            if (DateTime.UtcNow < _petHappyUntilUtc) return LedTheme.Cyan;
-            if (IsLowQuota()) return LedTheme.Rose;
-            if (IsSleeping()) return LedTheme.SleepBlue;
-            return LedTheme.Cyan;
-        }
-
         private bool StepMovement(double dt)
         {
             bool activeAgent = _currentActivity.State == "thinking" || _currentActivity.State == "tool_use" || _currentActivity.State == "waiting";
             bool busy = activeAgent || DateTime.UtcNow < _petHappyUntilUtc || IsSleeping() || IsMouseOver;
 
-            double catW = _catViewbox.Width;
-            double center = Math.Max(0, (CardWidth - catW) / 2.0);
-
             if (_settings.MoveMode == MovementMode.Still || busy)
             {
                 _isPacingOnPerch = false;
                 _roamVelocityX = 0;
-                if (activeAgent && Math.Abs(_catStageX - center) > 1.0)
-                {
-                    _catStageX += (center - _catStageX) * Math.Min(1.0, dt * 6.0);
-                    Canvas.SetLeft(_catViewbox, _catStageX);
-                    CenterSpeechBubble();
-                }
                 _catFacingLeft = false;
-                _catRig.SetFacingLeft(false);
+                _catView.SetFacingLeft(false);
                 return false;
             }
 
-            if (_settings.MoveMode == MovementMode.PerchAndPace)
+            if (_settings.MoveMode == MovementMode.PerchAndPace && _settings.ViewMode != MeterViewMode.UltraMinimal)
             {
-                double minX = 2;
-                double maxX = Math.Max(minX, CardWidth - catW - 2);
-                if (maxX <= minX + 12) return false;
+                double catW = _catViewbox.Width;
+                double minX = 4;
+                double maxX = Math.Max(minX, CardWidth - catW - 4);
+                if (maxX <= minX + 14) return false;
 
                 if (_isPacingOnPerch)
                 {
@@ -823,15 +972,14 @@ namespace AntigravityPet
                         _catStageX = _catTargetX;
                         _isPacingOnPerch = false;
                         _catFacingLeft = false;
-                        _catRig.SetFacingLeft(false);
-                        _paceCooldownSec = 6.0 + _rng.NextDouble() * 9.0;
+                        _catView.SetFacingLeft(false);
+                        _paceCooldownSec = 7.0 + _rng.NextDouble() * 10.0;
                     }
                     else
                     {
                         _catFacingLeft = diff < 0;
-                        _catRig.SetFacingLeft(_catFacingLeft);
-                        double step = Math.Sign(diff) * Math.Min(Math.Abs(diff), 34.0 * dt);
-                        _catStageX += step;
+                        _catView.SetFacingLeft(_catFacingLeft);
+                        _catStageX += Math.Sign(diff) * Math.Min(Math.Abs(diff), 32.0 * dt);
                     }
                     Canvas.SetLeft(_catViewbox, _catStageX);
                     CenterSpeechBubble();
@@ -843,8 +991,8 @@ namespace AntigravityPet
                     if (_paceCooldownSec <= 0)
                     {
                         _catTargetX = minX + _rng.NextDouble() * (maxX - minX);
-                        if (Math.Abs(_catTargetX - _catStageX) > 14) _isPacingOnPerch = true;
-                        else _paceCooldownSec = 5.0 + _rng.NextDouble() * 6.0;
+                        if (Math.Abs(_catTargetX - _catStageX) > 16) _isPacingOnPerch = true;
+                        else _paceCooldownSec = 6.0 + _rng.NextDouble() * 6.0;
                     }
                     return false;
                 }
@@ -852,12 +1000,6 @@ namespace AntigravityPet
             else if (_settings.MoveMode == MovementMode.FreeRoam)
             {
                 _isPacingOnPerch = false;
-                if (Math.Abs(_catStageX - center) > 1.0)
-                {
-                    _catStageX += (center - _catStageX) * Math.Min(1.0, dt * 6.0);
-                    Canvas.SetLeft(_catViewbox, _catStageX);
-                }
-
                 var wa = SystemParameters.WorkArea;
                 if (_roamPauseSec > 0)
                 {
@@ -866,7 +1008,7 @@ namespace AntigravityPet
                     {
                         _roamVelocityX = (_rng.Next(2) == 0 ? 1 : -1) * 32.0;
                         _catFacingLeft = _roamVelocityX < 0;
-                        _catRig.SetFacingLeft(_catFacingLeft);
+                        _catView.SetFacingLeft(_catFacingLeft);
                     }
                     return false;
                 }
@@ -878,21 +1020,21 @@ namespace AntigravityPet
                         Left = wa.Left + 12;
                         _roamVelocityX = Math.Abs(_roamVelocityX);
                         _catFacingLeft = false;
-                        _catRig.SetFacingLeft(false);
+                        _catView.SetFacingLeft(false);
                     }
                     else if (Left + ActualWidth > wa.Right - 12)
                     {
                         Left = wa.Right - ActualWidth - 12;
                         _roamVelocityX = -Math.Abs(_roamVelocityX);
                         _catFacingLeft = true;
-                        _catRig.SetFacingLeft(true);
+                        _catView.SetFacingLeft(true);
                     }
 
                     if (_rng.NextDouble() < dt * 0.14)
                     {
                         _roamVelocityX = 0;
-                        _roamPauseSec = 5.0 + _rng.NextDouble() * 8.0;
-                        _catRig.SetFacingLeft(false);
+                        _roamPauseSec = 6.0 + _rng.NextDouble() * 9.0;
+                        _catView.SetFacingLeft(false);
                     }
                     return Math.Abs(_roamVelocityX) > 0.1;
                 }
@@ -902,42 +1044,13 @@ namespace AntigravityPet
 
         private void SyncCatState()
         {
-            _catRig.ApplyLedTheme(GetCurrentLedTheme());
-
             string st = _currentActivity.State;
-            if (st == "thinking" || st == "tool_use")
-            {
-                _catRig.SetPose(CatPose.Working);
-                return;
-            }
-            if (st == "waiting" || st == "error")
-            {
-                _catRig.SetPose(CatPose.Alert);
-                return;
-            }
-            if (DateTime.UtcNow < _petHappyUntilUtc || st == "done")
-            {
-                _catRig.SetPose(CatPose.Happy);
-                return;
-            }
-            if (IsSleeping())
-            {
-                _catRig.SetPose(CatPose.Sleeping);
-                return;
-            }
-            if (IsLowQuota())
-            {
-                _catRig.SetPose(CatPose.Alert);
-                return;
-            }
-
-            DateTime now = DateTime.UtcNow;
-            if (now >= _nextBlinkUtc)
-            {
-                _blinkEndUtc = now.AddMilliseconds(160);
-                _nextBlinkUtc = now.AddSeconds(2.8 + _rng.NextDouble() * 4.2);
-            }
-            _catRig.SetPose(now < _blinkEndUtc ? CatPose.Blink : CatPose.Idle);
+            if (st == "thinking" || st == "tool_use") { _catView.SetPose(CatPose.Working); return; }
+            if (st == "waiting" || st == "error") { _catView.SetPose(CatPose.Alert); return; }
+            if (DateTime.UtcNow < _petHappyUntilUtc || st == "done") { _catView.SetPose(CatPose.Happy); return; }
+            if (IsSleeping()) { _catView.SetPose(CatPose.Sleeping); return; }
+            if (IsLowQuota()) { _catView.SetPose(CatPose.Alert); return; }
+            _catView.SetPose(CatPose.Idle);
         }
 
         private void UpdateHeaderAndTheme()
@@ -948,10 +1061,8 @@ namespace AntigravityPet
             switch (_currentActivity.State)
             {
                 case "thinking":
-                    dotColor = Color.FromRgb(110, 224, 255);
-                    label = string.IsNullOrEmpty(_currentActivity.Model)
-                        ? "Thinking..."
-                        : ("Thinking · " + _currentActivity.Model);
+                    dotColor = Color.FromRgb(106, 226, 255);
+                    label = string.IsNullOrEmpty(_currentActivity.Model) ? "Thinking..." : ("Thinking · " + _currentActivity.Model);
                     break;
                 case "tool_use":
                     dotColor = Color.FromRgb(154, 138, 255);
@@ -970,25 +1081,15 @@ namespace AntigravityPet
                     label = "Agent error";
                     break;
                 default:
-                    if (IsLowQuota())
-                    {
-                        dotColor = Color.FromRgb(255, 96, 132);
-                        label = "Low quota";
-                    }
-                    else if (IsSleeping())
-                    {
-                        dotColor = Color.FromRgb(108, 168, 242);
-                        label = "Antigravity · Zzz";
-                    }
-                    else
-                    {
-                        dotColor = Color.FromRgb(56, 236, 255);
-                        label = "Antigravity";
-                    }
+                    if (IsLowQuota()) { dotColor = Color.FromRgb(255, 96, 132); label = "Low quota"; }
+                    else if (IsSleeping()) { dotColor = Color.FromRgb(108, 168, 242); label = "Antigravity · Zzz"; }
+                    else { dotColor = Color.FromRgb(56, 236, 255); label = "Antigravity"; }
                     break;
             }
 
-            _statusDot.Fill = new SolidColorBrush(dotColor);
+            var dotBrush = new SolidColorBrush(dotColor);
+            _statusDot.Fill = dotBrush;
+            _miniRingStatusDot.Fill = dotBrush;
             var fx = _statusDot.Effect as DropShadowEffect;
             if (fx != null) fx.Color = dotColor;
             _statusLabel.Text = label;
@@ -996,6 +1097,8 @@ namespace AntigravityPet
 
         private void RenderUsageUi()
         {
+            UpdateMiniCircularRing();
+
             _rowsContainer.Children.Clear();
             _expandedContainer.Children.Clear();
 
@@ -1026,9 +1129,8 @@ namespace AntigravityPet
                 return;
             }
 
-            if (!_settings.Expanded)
+            if (_settings.ViewMode == MeterViewMode.Compact)
             {
-                // Sleek calm compact bars
                 int rowIndex = 0;
                 foreach (var group in _lastSnapshot.Groups)
                 {
@@ -1047,10 +1149,7 @@ namespace AntigravityPet
                     else
                     {
                         QuotaBucket primary = null;
-                        foreach (var b in group.Buckets)
-                        {
-                            if (!b.Disabled) { primary = b; break; }
-                        }
+                        foreach (var b in group.Buckets) { if (!b.Disabled) { primary = b; break; } }
                         if (primary == null && group.Buckets.Count > 0) primary = group.Buckets[0];
                         if (primary != null)
                         {
@@ -1062,9 +1161,8 @@ namespace AntigravityPet
                     }
                 }
             }
-            else
+            else if (_settings.ViewMode == MeterViewMode.Expanded)
             {
-                // Full detailed breakdown
                 for (int gi = 0; gi < _lastSnapshot.Groups.Count; gi++)
                 {
                     var group = _lastSnapshot.Groups[gi];
@@ -1076,11 +1174,7 @@ namespace AntigravityPet
                         FontSize = 10.5,
                         Margin = new Thickness(0, gi == 0 ? 0 : 8, 0, 4)
                     });
-
-                    foreach (var b in group.Buckets)
-                    {
-                        _rowsContainer.Children.Add(BuildDetailedRow(b));
-                    }
+                    foreach (var b in group.Buckets) _rowsContainer.Children.Add(BuildDetailedRow(b));
                 }
 
                 _expandedContainer.Children.Add(new Border
@@ -1104,14 +1198,91 @@ namespace AntigravityPet
                 }
 
                 var actions = new StackPanel { Orientation = Orientation.Horizontal };
+                actions.Children.Add(MakePillButton("Ring", () => SetViewMode(MeterViewMode.UltraMinimal)));
                 actions.Children.Add(MakePillButton("Pet", PetTheCat));
                 actions.Children.Add(MakePillButton("Sync", () => TriggerUsageRefresh(true)));
-                actions.Children.Add(MakePillButton(ModeShortLabel(), CycleMoveMode));
                 actions.Children.Add(MakePillButton("Tuck", ToggleTuck));
                 _expandedContainer.Children.Add(actions);
             }
 
             UpdateExpandedFooter();
+        }
+
+        private void UpdateMiniCircularRing()
+        {
+            QuotaBucket wk = (_lastSnapshot != null && _lastSnapshot.Success) ? _lastSnapshot.GetGeminiWeeklyBucket() : null;
+            if (wk == null)
+            {
+                _miniRingPctText.Text = "--";
+                _miniRingSubText.Text = "WK";
+                _miniRingArcPath.Data = null;
+                _miniRingFullCircle.Visibility = Visibility.Collapsed;
+                _miniRingRoot.ToolTip = "Syncing Gemini Weekly quota... (double-click to expand)";
+                return;
+            }
+
+            double frac = wk.Disabled ? 0.0 : Math.Max(0.0, Math.Min(1.0, wk.RemainingFraction));
+            int pct = wk.Percent;
+            _miniRingPctText.Text = pct + "%";
+            _miniRingPctText.Foreground = GetPercentBrush(wk);
+            _miniRingSubText.Text = "WK";
+
+            Brush stroke = MakeRingStrokeBrush(frac);
+            _miniRingArcPath.Stroke = stroke;
+            _miniRingFullCircle.Stroke = stroke;
+
+            if (frac >= 0.996)
+            {
+                _miniRingFullCircle.Visibility = Visibility.Visible;
+                _miniRingArcPath.Data = null;
+            }
+            else if (frac <= 0.002)
+            {
+                _miniRingFullCircle.Visibility = Visibility.Collapsed;
+                _miniRingArcPath.Data = null;
+            }
+            else
+            {
+                _miniRingFullCircle.Visibility = Visibility.Collapsed;
+                _miniRingArcPath.Data = BuildArcGeometry(MiniRingSize / 2.0, MiniRingSize / 2.0, (MiniRingSize - 10.0) / 2.0, frac);
+            }
+
+            string cd = UsageService.FormatCountdown(wk.ResetTimeUtc);
+            string local = UsageService.FormatLocalReset(wk.ResetTimeUtc);
+            _miniRingRoot.ToolTip = string.Format(
+                "Gemini Weekly: {0}% left ({1} · {2})\nClick to sync · Double-click for all quotas",
+                pct, cd, local
+            );
+        }
+
+        private static Geometry BuildArcGeometry(double cx, double cy, double r, double frac)
+        {
+            double angleDeg = frac * 360.0;
+            double endRad = (-90.0 + angleDeg) * Math.PI / 180.0;
+            Point start = new Point(cx, cy - r);
+            Point end = new Point(cx + r * Math.Cos(endRad), cy + r * Math.Sin(endRad));
+
+            var seg = new ArcSegment(
+                end,
+                new Size(r, r),
+                0.0,
+                angleDeg > 180.0,
+                SweepDirection.Clockwise,
+                true
+            );
+            var fig = new PathFigure(start, new PathSegment[] { seg }, false);
+            var geo = new PathGeometry(new[] { fig });
+            geo.Freeze();
+            return geo;
+        }
+
+        private static Brush MakeRingStrokeBrush(double frac)
+        {
+            if (frac < 0.20)
+                return new LinearGradientBrush(Color.FromRgb(255, 92, 132), Color.FromRgb(255, 148, 96), 45);
+            if (frac < 0.50)
+                return new LinearGradientBrush(Color.FromRgb(255, 192, 66), Color.FromRgb(255, 224, 114), 45);
+            return new LinearGradientBrush(Color.FromRgb(56, 236, 255), Color.FromRgb(118, 162, 255), 45);
         }
 
         private UIElement BuildCompactRow(string label, QuotaBucket bucket, bool isFirst)
@@ -1270,14 +1441,8 @@ namespace AntigravityPet
                 : ((_settings.RefreshIntervalSeconds / 60) + "m");
 
             string text;
-            if (_isRefreshing)
-            {
-                text = "Syncing quota (0 tokens)...";
-            }
-            else if (_lastSnapshot == null)
-            {
-                text = string.Format("Auto-sync {0} · 0 tokens", interval);
-            }
+            if (_isRefreshing) text = "Syncing quota (0 tokens)...";
+            else if (_lastSnapshot == null) text = string.Format("Auto-sync {0} · 0 tokens", interval);
             else
             {
                 int ageSec = Math.Max(0, (int)(DateTime.UtcNow - _lastSnapshot.FetchedAtUtc).TotalSeconds);
@@ -1286,30 +1451,6 @@ namespace AntigravityPet
             }
             _expandedFooterText.Text = text;
             _meterCard.ToolTip = text;
-        }
-
-        private string ModeShortLabel()
-        {
-            switch (_settings.MoveMode)
-            {
-                case MovementMode.FreeRoam: return "Roam";
-                case MovementMode.Still: return "Still";
-                default: return "Perch";
-            }
-        }
-
-        private void CycleMoveMode()
-        {
-            _settings.MoveMode = (MovementMode)(((int)_settings.MoveMode + 1) % 3);
-            _settings.Save();
-            _isPacingOnPerch = false;
-            _roamVelocityX = 0;
-            string name = _settings.MoveMode == MovementMode.FreeRoam ? "Free Roam"
-                        : _settings.MoveMode == MovementMode.Still ? "Still Mode"
-                        : "Perch & Pace";
-            ShowSpeech(name, 2.2);
-            RenderUsageUi();
-            RebuildContextMenuChecks();
         }
 
         public void ToggleTuck()
@@ -1321,17 +1462,16 @@ namespace AntigravityPet
                 Show();
                 Activate();
                 _lastInteractionUtc = DateTime.UtcNow;
-                _catRig.TriggerPetBounce();
-                ShowSpeech("I'm back!", 2.2);
+                _catView.TriggerPetBounce();
             }
             RebuildContextMenuChecks();
         }
 
-        // --- System Tray & Context Menu ---
+        // --- Tray & Context Menu ---
         private void SetupTrayIcon()
         {
             _contextMenu = BuildContextMenu();
-            _trayNativeIcon = VectorCatRig.CreateTrayIcon();
+            _trayNativeIcon = AnimeCatView.CreateTrayIcon();
             _trayIcon = new WinForms.NotifyIcon
             {
                 Icon = _trayNativeIcon,
@@ -1364,15 +1504,15 @@ namespace AntigravityPet
             _contextMenu.Show(WinForms.Cursor.Position);
         }
 
-        private WinForms.ToolStripMenuItem _miExpand;
-        private WinForms.ToolStripMenuItem _miShowMeter;
-        private WinForms.ToolStripMenuItem _miTopmost;
-        private WinForms.ToolStripMenuItem _miStartup;
-        private WinForms.ToolStripMenuItem _miTuck;
+        private readonly Dictionary<MeterViewMode, WinForms.ToolStripMenuItem> _miViews = new Dictionary<MeterViewMode, WinForms.ToolStripMenuItem>();
         private readonly Dictionary<MovementMode, WinForms.ToolStripMenuItem> _miModes = new Dictionary<MovementMode, WinForms.ToolStripMenuItem>();
         private readonly Dictionary<int, WinForms.ToolStripMenuItem> _miIntervals = new Dictionary<int, WinForms.ToolStripMenuItem>();
         private readonly Dictionary<int, WinForms.ToolStripMenuItem> _miScales = new Dictionary<int, WinForms.ToolStripMenuItem>();
         private readonly Dictionary<int, WinForms.ToolStripMenuItem> _miOpacities = new Dictionary<int, WinForms.ToolStripMenuItem>();
+        private WinForms.ToolStripMenuItem _miShowMeter;
+        private WinForms.ToolStripMenuItem _miTopmost;
+        private WinForms.ToolStripMenuItem _miStartup;
+        private WinForms.ToolStripMenuItem _miTuck;
 
         private WinForms.ContextMenuStrip BuildContextMenu()
         {
@@ -1386,16 +1526,25 @@ namespace AntigravityPet
             miRefresh.Click += (s, e) => Dispatcher.BeginInvoke(new Action(() => TriggerUsageRefresh(true)));
             menu.Items.Add(miRefresh);
 
-            _miExpand = new WinForms.ToolStripMenuItem("Expanded Usage Details");
-            _miExpand.Click += (s, e) => Dispatcher.BeginInvoke(new Action(ToggleExpanded));
-            menu.Items.Add(_miExpand);
-
             menu.Items.Add(new WinForms.ToolStripSeparator());
 
+            // Top-level View Mode switcher (Ultra-Minimal first!)
+            var viewSub = new WinForms.ToolStripMenuItem("Meter Style");
+            AddViewItem(viewSub, MeterViewMode.UltraMinimal, "Ultra-Minimal (Gemini Weekly Ring)");
+            AddViewItem(viewSub, MeterViewMode.Compact, "Compact (All Quota Bars)");
+            AddViewItem(viewSub, MeterViewMode.Expanded, "Expanded (Full Details)");
+            menu.Items.Add(viewSub);
+
+            var sizeSub = new WinForms.ToolStripMenuItem("Cat Size");
+            AddScaleItem(sizeSub, 2, "Small (Ultra-Compact)");
+            AddScaleItem(sizeSub, 3, "Medium (Default)");
+            AddScaleItem(sizeSub, 4, "Large");
+            menu.Items.Add(sizeSub);
+
             var modeSub = new WinForms.ToolStripMenuItem("Cat Movement");
-            AddModeItem(modeSub, MovementMode.PerchAndPace, "Perch & Pace (above meter)");
-            AddModeItem(modeSub, MovementMode.FreeRoam, "Free Roam (across taskbar)");
             AddModeItem(modeSub, MovementMode.Still, "Still / Focused");
+            AddModeItem(modeSub, MovementMode.PerchAndPace, "Perch & Pace (Compact/Expanded)");
+            AddModeItem(modeSub, MovementMode.FreeRoam, "Free Roam (across taskbar)");
             menu.Items.Add(modeSub);
 
             var intSub = new WinForms.ToolStripMenuItem("Refresh Interval");
@@ -1405,15 +1554,9 @@ namespace AntigravityPet
             AddIntervalItem(intSub, 300, "Every 5 minutes");
             menu.Items.Add(intSub);
 
-            var sizeSub = new WinForms.ToolStripMenuItem("Cat Size");
-            AddScaleItem(sizeSub, 2, "Compact");
-            AddScaleItem(sizeSub, 3, "Medium (Default)");
-            AddScaleItem(sizeSub, 4, "Large");
-            menu.Items.Add(sizeSub);
-
             var opSub = new WinForms.ToolStripMenuItem("Opacity");
             AddOpacityItem(opSub, 100, "100%");
-            AddOpacityItem(opSub, 96, "96% (Default)");
+            AddOpacityItem(opSub, 98, "98% (Default)");
             AddOpacityItem(opSub, 85, "85%");
             AddOpacityItem(opSub, 72, "72%");
             menu.Items.Add(opSub);
@@ -1424,9 +1567,8 @@ namespace AntigravityPet
             _miShowMeter.Click += (s, e) => Dispatcher.BeginInvoke(new Action(() =>
             {
                 _settings.ShowMeter = !_settings.ShowMeter;
-                _meterCard.Visibility = _settings.ShowMeter ? Visibility.Visible : Visibility.Collapsed;
                 _settings.Save();
-                RebuildContextMenuChecks();
+                ApplyLayoutForMode();
             }));
             menu.Items.Add(_miShowMeter);
 
@@ -1444,10 +1586,8 @@ namespace AntigravityPet
             _miStartup.Click += (s, e) => Dispatcher.BeginInvoke(new Action(() =>
             {
                 bool enable = !PetSettings.IsStartupEnabled();
-                string exe = Process.GetCurrentProcess().MainModule.FileName;
-                PetSettings.SetStartupEnabled(enable, exe);
+                PetSettings.SetStartupEnabled(enable, Process.GetCurrentProcess().MainModule.FileName);
                 RebuildContextMenuChecks();
-                ShowSpeech(enable ? "Added to startup" : "Removed from startup", 2.2);
             }));
             menu.Items.Add(_miStartup);
 
@@ -1469,6 +1609,14 @@ namespace AntigravityPet
             return menu;
         }
 
+        private void AddViewItem(WinForms.ToolStripMenuItem parent, MeterViewMode mode, string label)
+        {
+            var mi = new WinForms.ToolStripMenuItem(label);
+            mi.Click += (s, e) => Dispatcher.BeginInvoke(new Action(() => SetViewMode(mode)));
+            _miViews[mode] = mi;
+            parent.DropDownItems.Add(mi);
+        }
+
         private void AddModeItem(WinForms.ToolStripMenuItem parent, MovementMode mode, string label)
         {
             var mi = new WinForms.ToolStripMenuItem(label);
@@ -1479,7 +1627,6 @@ namespace AntigravityPet
                 _isPacingOnPerch = false;
                 _roamVelocityX = 0;
                 RebuildContextMenuChecks();
-                RenderUsageUi();
             }));
             _miModes[mode] = mi;
             parent.DropDownItems.Add(mi);
@@ -1495,7 +1642,6 @@ namespace AntigravityPet
                 _usageTimer.Interval = TimeSpan.FromSeconds(sec);
                 UpdateExpandedFooter();
                 RebuildContextMenuChecks();
-                ShowSpeech("Sync every " + (sec < 60 ? (sec + "s") : ((sec / 60) + "m")), 2.0);
             }));
             _miIntervals[sec] = mi;
             parent.DropDownItems.Add(mi);
@@ -1508,8 +1654,7 @@ namespace AntigravityPet
             {
                 _settings.PetScale = scale;
                 _settings.Save();
-                ApplyScale();
-                RebuildContextMenuChecks();
+                ApplyLayoutForMode();
             }));
             _miScales[scale] = mi;
             parent.DropDownItems.Add(mi);
@@ -1531,13 +1676,13 @@ namespace AntigravityPet
 
         private void RebuildContextMenuChecks()
         {
-            if (_miExpand == null) return;
-            _miExpand.Checked = _settings.Expanded;
+            if (_miShowMeter == null) return;
             _miShowMeter.Checked = _settings.ShowMeter;
             _miTopmost.Checked = _settings.AlwaysOnTop;
             _miStartup.Checked = PetSettings.IsStartupEnabled();
             _miTuck.Text = _isTucked ? "Show Pet" : "Tuck Away Pet";
 
+            foreach (var kv in _miViews) kv.Value.Checked = (kv.Key == _settings.ViewMode);
             foreach (var kv in _miModes) kv.Value.Checked = (kv.Key == _settings.MoveMode);
             foreach (var kv in _miIntervals) kv.Value.Checked = (kv.Key == _settings.RefreshIntervalSeconds);
             foreach (var kv in _miScales) kv.Value.Checked = (kv.Key == _settings.PetScale);
@@ -1546,31 +1691,22 @@ namespace AntigravityPet
         }
 
         // --- Visual Capture Helpers ---
-        public void PrepareCaptureState(bool expanded, CatPose pose, LedTheme theme, string speech)
+        public void PrepareCaptureState(MeterViewMode mode, CatPose pose, string speech)
         {
-            _settings.Expanded = expanded;
-            ApplyExpandedChrome();
-            if (_lastSnapshot == null)
-            {
-                _lastSnapshot = _usageService.FetchUsageSync();
-            }
-            RenderUsageUi();
-            _catRig.SetPose(pose);
-            _catRig.ApplyLedTheme(theme);
-            if (pose == CatPose.Happy) _catRig.TriggerPetBounce();
-            for (int i = 0; i < 12; i++) _catRig.Step(0.03, false);
-
-            if (!string.IsNullOrEmpty(speech))
+            _frameTimer.Stop();
+            _settings.ViewMode = mode;
+            if (_lastSnapshot == null) _lastSnapshot = _usageService.FetchUsageSync();
+            ApplyLayoutForMode();
+            _catView.SetPoseImmediate(pose);
+            if (!string.IsNullOrEmpty(speech) && mode != MeterViewMode.UltraMinimal)
             {
                 _speechText.Text = speech;
                 CenterSpeechBubble();
                 _speechBubble.Opacity = 1.0;
-                _speechTargetOpacity = 1.0;
             }
             else
             {
                 _speechBubble.Opacity = 0.0;
-                _speechTargetOpacity = 0.0;
             }
             UpdateHeaderAndTheme();
         }
@@ -1580,18 +1716,14 @@ namespace AntigravityPet
             UpdateLayout();
             double w = Math.Ceiling(_rootStack.ActualWidth + _rootStack.Margin.Left + _rootStack.Margin.Right);
             double h = Math.Ceiling(_rootStack.ActualHeight + _rootStack.Margin.Top + _rootStack.Margin.Bottom);
-            if (w <= 0) w = CardWidth + 24;
-            if (h <= 0) h = 360;
+            if (w <= 0) w = 180;
+            if (h <= 0) h = 180;
 
-            // Render at 2x DPI (192 DPI) for crisp high-res inspection!
             var rtb = new RenderTargetBitmap((int)(w * 2), (int)(h * 2), 192, 192, PixelFormats.Pbgra32);
             rtb.Render(_rootStack);
             var enc = new PngBitmapEncoder();
             enc.Frames.Add(BitmapFrame.Create(rtb));
-            using (var fs = File.Create(outPath))
-            {
-                enc.Save(fs);
-            }
+            using (var fs = File.Create(outPath)) enc.Save(fs);
         }
 
         private const int GWL_EXSTYLE = -20;

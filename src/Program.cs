@@ -33,27 +33,33 @@ namespace AntigravityPet
                 LogError("UnhandledException", e.ExceptionObject as Exception);
             };
 
-            if (args != null && args.Length >= 3 && string.Equals(args[0], "--screenshot", StringComparison.OrdinalIgnoreCase))
+            if (args != null && args.Length >= 4 && string.Equals(args[0], "--screenshot", StringComparison.OrdinalIgnoreCase))
             {
-                string compactPath = args[1];
-                string expandedPath = args[2];
+                string ultraPath = args[1];
+                string compactPath = args[2];
+                string workPath = args[3];
                 var app = new Application();
-                var settings = new PetSettings { Expanded = false, AlwaysOnTop = false };
+                var settings = new PetSettings { ViewMode = MeterViewMode.UltraMinimal, AlwaysOnTop = false };
                 var win = new PetWindow(settings);
                 win.Left = -2000;
                 win.Top = -2000;
                 win.Loaded += (s, e) =>
                 {
-                    win.PrepareCaptureState(false, CatPose.Idle, LedTheme.Cyan, null);
+                    win.PrepareCaptureState(MeterViewMode.UltraMinimal, CatPose.Idle, null);
                     win.Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(() =>
                     {
-                        win.RenderWindowToPng(compactPath);
-                        win.PrepareCaptureState(true, CatPose.Working, LedTheme.Electric, "Writing code · Gemini Neon");
+                        win.RenderWindowToPng(ultraPath);
+                        win.PrepareCaptureState(MeterViewMode.Compact, CatPose.Working, "Writing code · Gemini Neon");
                         win.Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(() =>
                         {
-                            win.RenderWindowToPng(expandedPath);
-                            win.Close();
-                            app.Shutdown();
+                            win.RenderWindowToPng(compactPath);
+                            win.PrepareCaptureState(MeterViewMode.UltraMinimal, CatPose.Sleeping, null);
+                            win.Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(() =>
+                            {
+                                win.RenderWindowToPng(workPath);
+                                win.Close();
+                                app.Shutdown();
+                            }));
                         }));
                     }));
                 };
@@ -64,10 +70,7 @@ namespace AntigravityPet
             bool createdNew;
             using (var mutex = new Mutex(true, "Local\\AntigravityCyberCatPet_Mutex", out createdNew))
             {
-                if (!createdNew)
-                {
-                    return 0;
-                }
+                if (!createdNew) return 0;
 
                 var app = new Application();
                 app.DispatcherUnhandledException += (s, e) =>
