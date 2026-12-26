@@ -1,0 +1,19 @@
+# Compiled binaries & build output
+*.exe
+*.dll
+*.pdb
+bin/
+obj/
+
+# IDE & OS metadata
+.vs/
+*.user
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local runtime / logs
+*.log
+*.tmp
+.env
+.env.*
